@@ -39,7 +39,8 @@ const v29TotalAvailable = () => v29FundKeys.reduce((n,f)=>n+fundBalance(f),0);
 const v29Jar = () => savingsBalance();
 const v29DebtEUR = d => v29Num(d.currentBalance) * ((!d.currency || d.currency==='EUR') ? 1 : (v29Num(d.rateToEUR)||0));
 const v29DebtTotal = () => V29.debts.reduce((n,d)=>n+v29DebtEUR(d),0);
-const v29Assets = () => v29TotalAvailable()+v29Jar()+ACCOUNTS.reduce((n,a)=>n+v29Num(a.balance),0);
+const v29ManualAssets = () => ACCOUNTS.filter(a=>a.includeNetWorth===true).reduce((n,a)=>n+v29Num(a.balance),0);
+const v29Assets = () => v29TotalAvailable()+v29Jar()+v29ManualAssets();
 const v29NetWorth = () => v29Assets()-v29DebtTotal();
 const v29NormMerchant = s => String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');
 const v29Currency = t => t?.originalCurrency || PROFILE.currency || 'EUR';
@@ -204,6 +205,10 @@ async function v29SetupBiometric(){
     await v29Save('security',V29.security); toast('Device authentication enabled.');
   }catch(e){toast('Device authentication was not enabled: '+(e.message||'cancelled'));}
 }
+async function v29DisableBiometric(){
+  if(!confirm('Disable device authentication for Expense Vault?')) return;
+  V29.security={...V29.security,credentialId:''}; await v29Save('security',V29.security); closeSheet(); render();
+}
 async function v29UnlockBiometric(){
   try{
     const assertion=await navigator.credentials.get({publicKey:{
@@ -221,7 +226,7 @@ function securityV29(){
       ? '<div class="row sp"><span>PIN lock</span><span class="tag ok">Enabled</span></div><button class="btn del" style="margin-top:12px" onclick="v29DisablePin()">Disable PIN</button>'
       : '<label for="v29pin1">New PIN</label><input id="v29pin1" type="password" inputmode="numeric" maxlength="8"><label for="v29pin2">Confirm PIN</label><input id="v29pin2" type="password" inputmode="numeric" maxlength="8"><p id="v29secerr" class="up"></p><button class="btn" onclick="v29SetPin()">Enable PIN</button>')+
     '</div><div class="card"><h2>Device authentication</h2><p class="mut">Uses your phone or computer platform authenticator when supported.</p>'+
-    (V29.security.credentialId?'<span class="tag ok">Configured</span>':'<button class="btn sec" onclick="v29SetupBiometric()">Set up device authentication</button>')+
+    (V29.security.credentialId?'<div class="row sp"><span class="tag ok">Configured</span><button class="detail-link" onclick="v29DisableBiometric()">Disable</button></div>':'<button class="btn sec" onclick="v29SetupBiometric()">Set up device authentication</button>')+
     '</div>';
 }
 
@@ -430,7 +435,7 @@ function v29NetWorthHistory(months=8){
 }
 function networthV29(){
   const bank=fundBalance('card'),cash=fundBalance('cash'),rev=fundBalance('revolut'),jar=v29Jar();
-  const manual=ACCOUNTS.reduce((n,a)=>n+v29Num(a.balance),0), assets=bank+cash+rev+jar+manual, liabilities=v29DebtTotal(), net=assets-liabilities;
+  const manual=v29ManualAssets(), assets=bank+cash+rev+jar+manual, liabilities=v29DebtTotal(), net=assets-liabilities;
   const h=v29NetWorthHistory(8);
   return back('Net Worth')+
     '<div class="v29-hero3d compact"><span>Net worth</span><div class="v29-total '+(net>=0?'good':'bad')+'">'+eur(net)+'</div><div class="v29-hero-bottom"><button><span>Assets</span><b>'+eur(assets)+'</b></button><button><span>Liabilities</span><b>'+eur(liabilities)+'</b></button><button><span>Debt ratio</span><b>'+(assets?Math.round(liabilities/assets*100):0)+'%</b></button></div></div>'+
@@ -481,10 +486,11 @@ function v29DebtForm(i){
     '<label for="vddue">Due day (optional)</label><input id="vddue" type="number" min="1" max="31" value="'+esc(d.dueDay??'')+'"><label for="vdnotes">Notes</label><textarea id="vdnotes">'+esc(d.notes||'')+'</textarea><p id="vderr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteDebt('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveDebt('+i+')">Save</button></div>');
 }
 async function v29SaveDebt(i){
-  const name=$('#vdn').value.trim(), orig=parseFloat($('#vdo').value), cur=parseFloat($('#vdcur').value);
+  const name=$('#vdn').value.trim(), orig=parseFloat($('#vdo').value), cur=parseFloat($('#vdcur').value), currency=$('#vdc').value, rawRate=parseFloat($('#vdr').value);
   if(!name||!Number.isFinite(orig)||!Number.isFinite(cur)){ $('#vderr').textContent='Enter a name, original balance and current balance.'; return; }
+  if(currency!=='EUR'&&!(rawRate>0)){ $('#vderr').textContent='Enter the conversion rate: EUR value of 1 '+currency+'.'; return; }
   const old=i>=0?V29.debts[i]:null;
-  const d={id:old?.id||uid('debt'),name,currency:$('#vdc').value,rateToEUR:parseFloat($('#vdr').value)||1,originalBalance:orig,currentBalance:cur,interestRate:parseFloat($('#vdi').value)||0,monthlyPayment:parseFloat($('#vdm').value)||0,dueDay:parseInt($('#vddue').value)||null,notes:$('#vdnotes').value.trim(),created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
+  const d={id:old?.id||uid('debt'),name,currency,rateToEUR:currency==='EUR'?1:rawRate,originalBalance:orig,currentBalance:cur,interestRate:parseFloat($('#vdi').value)||0,monthlyPayment:parseFloat($('#vdm').value)||0,dueDay:parseInt($('#vddue').value)||null,notes:$('#vdnotes').value.trim(),created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
   if(i>=0)V29.debts[i]=d;else V29.debts.push(d);
   await v29Save('debts',V29.debts); closeSheet(); render();
 }

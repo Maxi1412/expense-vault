@@ -570,3 +570,154 @@ function v29WatchDetail(i){
   const w=V29.watchlists[i];if(!w)return;const keys=v29MonthKeys(12),match=t=>w.mode==='merchant'?String(t.merchant||'').toLowerCase().includes(String(w.value).toLowerCase()):t.category===w.value,vals=keys.map(k=>sum(expenses(inMonth(k)).filter(match))),avg=vals.slice(0,-1).length?sum(vals.slice(0,-1).map(v=>({amount:v})))/vals.slice(0,-1).length:0;
   sheet('<h2>'+esc(w.name)+'</h2><div class="card"><span class="mut">'+esc(w.mode)+' · '+esc(w.value)+'</span>'+v29SeriesChart(vals,keys.map(k=>monthName(k).slice(0,3)),{label:w.name})+'<div class="row sp"><span>Historical average</span><b>'+eur(avg)+'</b></div></div><div class="card"><h2>Current month transactions</h2>'+expenses(inMonth(TODAY.slice(0,7))).filter(match).map(txRow).join('')+'</div>',true);
 }
+
+
+/* ---------- statement imports: Bank + Revolut ---------- */
+function importsV29(){
+  return back('Statement Import')+
+    '<div class="v29-import-hero"><span class="v29-eyebrow">LOCAL IMPORT</span><h2>Bring statements into Expense Vault</h2><p>Files are parsed on this device. Nothing is imported until you review the preview.</p></div>'+
+    '<button class="choice" onclick="v29ChooseImport(\'bank\')"><span class="ico">🏦</span><span><b>Bank statement</b><br><span class="mut">CSV, XLS or XLSX · income/expense auto-detection</span></span></button>'+
+    '<button class="choice" onclick="v29ChooseImport(\'revolut\')"><span class="ico">💠</span><span><b>Revolut statement</b><br><span class="mut">Recognises top-ups, transfers, card payments and cash withdrawals</span></span></button>'+
+    '<div class="card"><h2>Import safety</h2><p class="mut">Likely duplicates are excluded automatically. Non-EUR rows require a conversion rate before import. Imported rows remain editable like any other transaction.</p></div>';
+}
+function v29ChooseImport(kind){
+  const i=document.createElement('input');i.type='file';i.accept='.csv,.xlsx,.xls,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+  i.onchange=()=>i.files?.[0]&&v29ReadImport(i.files[0],kind);i.click();
+}
+async function v29ReadImport(file,kind){
+  try{
+    sheet('<div style="text-align:center;padding:30px"><div class="spin"></div><h2>Reading statement…</h2><p class="mut">'+esc(file.name)+'</p></div>');
+    let rows=[];
+    if(/\.csv$/i.test(file.name)||file.type.includes('csv')||file.type.startsWith('text/')){
+      rows=v29ParseCSV(await file.text());
+    }else{
+      await loadScript('https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js','XLSX');
+      const buf=await file.arrayBuffer(),wb=XLSX.read(buf,{type:'array',cellDates:false});
+      rows=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{defval:'',raw:false});
+    }
+    if(!rows.length) throw new Error('No rows were found.');
+    const preview=v29NormalizeImport(rows,kind);
+    preview.fileName=file.name; V29.importPreview=preview; v29ImportPreview();
+  }catch(e){toast('Import could not be read: '+(e.message||e));}
+}
+function v29ParseCSV(text){
+  const rows=[];let row=[],cell='',q=false;
+  for(let i=0;i<text.length;i++){
+    const ch=text[i],n=text[i+1];
+    if(ch==='"'&&q&&n==='"'){cell+='"';i++;continue;}
+    if(ch==='"'){q=!q;continue;}
+    if(ch===','&&!q){row.push(cell);cell='';continue;}
+    if((ch==='\n'||ch==='\r')&&!q){
+      if(ch==='\r'&&n==='\n')i++;
+      row.push(cell);cell='';
+      if(row.some(x=>String(x).trim()!==''))rows.push(row);row=[];
+      continue;
+    }
+    cell+=ch;
+  }
+  if(cell||row.length){row.push(cell);rows.push(row);}
+  if(rows.length<2)return [];
+  const headers=rows[0].map((x,i)=>String(x||('Column '+(i+1))).trim());
+  return rows.slice(1).map(r=>Object.fromEntries(headers.map((h,i)=>[h,r[i]??''])));
+}
+const v29HeaderKey=s=>String(s||'').toLowerCase().replace(/[^a-z0-9]/g,'');
+function v29PickField(obj,names){
+  const map=Object.fromEntries(Object.keys(obj).map(k=>[v29HeaderKey(k),k]));
+  for(const n of names){const k=map[v29HeaderKey(n)];if(k!==undefined)return obj[k];}
+  return '';
+}
+function v29ParseSigned(v){
+  let s=String(v??'').trim().replace(/\s/g,'').replace(/[€£$฿]/g,'');
+  if(!s)return NaN;
+  if(s.includes(',')&&s.includes('.'))s=s.lastIndexOf(',')>s.lastIndexOf('.')?s.replace(/\./g,'').replace(',','.'):s.replace(/,/g,'');
+  else s=s.replace(',','.');
+  return Number(s);
+}
+function v29ImportDate(v){
+  const s=String(v||'').trim(); if(!s)return '';
+  let m=s.match(/\b(20\d{2})[-/.](\d{1,2})[-/.](\d{1,2})\b/);if(m)return safeDate(+m[1],+m[2],+m[3]);
+  m=s.match(/\b(\d{1,2})[-/.](\d{1,2})[-/.](20\d{2}|\d{2})\b/);if(m)return safeDate(+((m[3].length===2?'20':'')+m[3]),+m[2],+m[1]);
+  const d=new Date(s);return Number.isNaN(d.getTime())?'':localDateISO(d);
+}
+function v29ImportKey(x){
+  return [x.date,String(x.description||'').toLowerCase().replace(/\s+/g,' '),Number(x.signed||0).toFixed(2),x.currency||'EUR',x.fund||''].join('|');
+}
+function v29ExistingImportKeys(){
+  const set=new Set();
+  for(const t of TX){
+    const signed=t.type==='income'?v29Num(t.originalAmount||t.amount):t.type==='expense'?-v29Num(t.originalAmount||t.amount):0;
+    set.add([t.date,String(t.merchant||'').toLowerCase().replace(/\s+/g,' '),signed.toFixed(2),t.originalCurrency||'EUR',fundOf(t)].join('|'));
+  }
+  return set;
+}
+function v29NormalizeImport(rows,kind){
+  const out=[],currencies=new Set(),existing=v29ExistingImportKeys();
+  for(const r of rows){
+    let date,desc,signed,currency,typeRaw='',fee=0;
+    if(kind==='revolut'){
+      date=v29ImportDate(v29PickField(r,['Completed Date','Completed','Started Date','Date']));
+      desc=String(v29PickField(r,['Description','Merchant','Recipient','Beneficiary'])||'Revolut transaction').trim();
+      signed=v29ParseSigned(v29PickField(r,['Amount','Amount (EUR)','Value']));
+      fee=Math.abs(v29ParseSigned(v29PickField(r,['Fee','Fees']))||0);
+      currency=String(v29PickField(r,['Currency','Base currency'])||'EUR').trim().toUpperCase();
+      typeRaw=String(v29PickField(r,['Type','Transaction Type','Product'])||'').trim();
+    }else{
+      date=v29ImportDate(v29PickField(r,['Date','Transaction Date','Booking Date','Value Date','Fecha']));
+      desc=String(v29PickField(r,['Description','Merchant','Payee','Concept','Details','Memo','Concepto'])||'Bank transaction').trim();
+      const amount=v29ParseSigned(v29PickField(r,['Amount','Transaction Amount','Importe','Value']));
+      const debit=v29ParseSigned(v29PickField(r,['Debit','Withdrawal','Cargo']));
+      const credit=v29ParseSigned(v29PickField(r,['Credit','Deposit','Abono']));
+      signed=Number.isFinite(amount)?amount:Number.isFinite(debit)&&debit!==0?-Math.abs(debit):Number.isFinite(credit)?Math.abs(credit):NaN;
+      currency=String(v29PickField(r,['Currency','Moneda'])||'EUR').trim().toUpperCase();
+      typeRaw=String(v29PickField(r,['Type','Transaction Type','Tipo'])||'').trim();
+    }
+    if(!date||!Number.isFinite(signed)||signed===0)continue;
+    const fund=kind==='revolut'?'revolut':'card', x={date,description:desc,signed,currency,typeRaw,fee,fund,kind};
+    x.duplicate=existing.has(v29ImportKey(x));currencies.add(currency);out.push(x);
+  }
+  return {kind,rows:out,currencies:[...currencies],rates:Object.fromEntries([...currencies].map(c=>[c,c==='EUR'?1:'']))};
+}
+function v29ClassifyImported(x){
+  const tr=String(x.typeRaw||'').toUpperCase(),d=String(x.description||'').toLowerCase(),a=x.signed;
+  if(x.kind==='revolut'){
+    if(/CASH.?WITHDRAW|ATM/.test(tr))return {type:'transfer',fromFund:'revolut',toFund:'cash',category:'Transfer'};
+    if(/TOP.?UP|TOPUP/.test(tr)&&a>0)return {type:'transfer',fromFund:'card',toFund:'revolut',category:'Transfer'};
+    if(/REFUND|REVERSAL|CASHBACK/.test(tr)&&a>0)return {type:'income',fund:'revolut',category:'Refund'};
+    if(a>0&&/BANK.?TRANSFER|TRANSFER/.test(tr))return {type:'transfer',fromFund:'card',toFund:'revolut',category:'Transfer'};
+    if(a<0)return {type:'expense',fund:'revolut',category:/thai|thailand|debt|loan/.test(d)?'Loans, Debt & Credit':categorizeReceipt(x.description,d)};
+    return {type:'income',fund:'revolut',category:'Other Income'};
+  }
+  return a<0?{type:'expense',fund:x.fund,category:categorizeReceipt(x.description,d)}:{type:'income',fund:x.fund,category:'Other Income'};
+}
+function v29ImportPreview(){
+  const p=V29.importPreview;if(!p)return;
+  const nonEuro=p.currencies.filter(c=>c!=='EUR'), dup=p.rows.filter(x=>x.duplicate).length, ready=p.rows.filter(x=>!x.duplicate).length;
+  const rates=nonEuro.length?'<div class="card"><h2>Currency conversion</h2><p class="mut">Enter how many EUR equal 1 unit of each currency.</p>'+nonEuro.map(c=>'<label for="v29rate_'+c+'">'+esc(c)+' → EUR</label><input id="v29rate_'+c+'" type="number" step="0.000001" value="'+esc(p.rates[c]||'')+'" onchange="V29.importPreview.rates[\''+c+'\']=this.value">').join('')+'</div>':'';
+  const account=p.kind==='bank'?'<label for="v29importfund">Import into account</label><select id="v29importfund" onchange="V29.importPreview.rows.forEach(x=>x.fund=this.value)"><option value="card">Bank / Card</option><option value="revolut">Revolut</option><option value="cash">Cash</option></select>':'';
+  sheet('<h2>'+esc(p.kind==='revolut'?'Revolut':'Bank')+' import preview</h2><div class="card"><b>'+esc(p.fileName||'Statement')+'</b><div class="mut">'+p.rows.length+' rows · '+ready+' ready · '+dup+' likely duplicates excluded</div>'+account+'</div>'+rates+
+    '<div class="card v29-import-list">'+p.rows.slice(0,30).map(x=>{const cl=v29ClassifyImported(x);return '<div class="v29-import-row '+(x.duplicate?'dup':'')+'"><div class="grow"><b>'+esc(x.description)+'</b><span>'+fd(x.date)+' · '+esc(cl.type)+' · '+esc(x.currency)+'</span></div><b class="'+(x.signed>0?'income-amt':'')+'">'+(x.signed>0?'+':'')+Number(x.signed).toLocaleString('en-GB',{maximumFractionDigits:2})+'</b>'+(x.duplicate?'<em>duplicate</em>':'')+'</div>';}).join('')+'</div><p id="v29imperr" class="up"></p><button class="btn" onclick="v29CommitImport()">Import '+ready+' transactions</button>',true);
+}
+async function v29CommitImport(){
+  const p=V29.importPreview;if(!p)return;
+  for(const cur of p.currencies.filter(c=>c!=='EUR')){
+    const el=document.getElementById('v29rate_'+cur),rate=parseFloat(el?.value||p.rates[cur]);if(!(rate>0)){document.getElementById('v29imperr').textContent='Enter a valid '+cur+' to EUR conversion rate.';return;}p.rates[cur]=rate;
+  }
+  const rows=p.rows.filter(x=>!x.duplicate);if(!rows.length){toast('Nothing new to import.');return;}
+  if(p.kind==='bank'){const fund=document.getElementById('v29importfund')?.value||'card';rows.forEach(x=>x.fund=fund);}
+  V29.suppressUndo=true;let count=0;
+  try{
+    for(const x of rows){
+      const cl=v29ClassifyImported(x),rate=x.currency==='EUR'?1:v29Num(p.rates[x.currency]),eurAmount=Math.abs(x.signed)*rate,now=new Date().toISOString();
+      let t;
+      if(cl.type==='transfer'){
+        t={id:uid('t'),type:'transfer',fromFund:cl.fromFund,toFund:cl.toFund,date:x.date,time:'',merchant:'Imported transfer',amount:eurAmount,category:'Transfer',subcategory:fundLabel(cl.fromFund)+' → '+fundLabel(cl.toFund),payment:'Transfer',fund:cl.fromFund,notes:'Imported from '+p.fileName,receiptId:null,ocrText:'',originalCurrency:x.currency,originalAmount:Math.abs(x.signed),exchangeRate:rate,importSource:p.kind,created:now,modified:now};
+      }else if(cl.type==='expense'){
+        t={id:uid('e'),type:'expense',date:x.date,time:'',merchant:x.description,amount:eurAmount,receiptTotal:eurAmount,taxTotal:0,personalTax:0,taxRates:[],receiptSubtotal:eurAmount,subtotal:eurAmount,category:cl.category||'Other',subcategory:'Imported statement',payment:cl.fund==='revolut'?'Revolut':'Bank Transfer',fund:cl.fund,notes:(x.fee?'Statement fee '+x.fee+' '+x.currency+'. ':'')+'Imported from '+p.fileName,receiptId:null,ocrText:'',originalCurrency:x.currency,originalAmount:Math.abs(x.signed),exchangeRate:rate,importSource:p.kind,created:now,modified:now};
+      }else{
+        t={id:uid('i'),type:'income',date:x.date,time:'',merchant:x.description,amount:eurAmount,category:cl.category||'Other Income',subcategory:'',payment:cl.fund==='revolut'?'Revolut':'Bank Transfer',fund:cl.fund,notes:'Imported from '+p.fileName,receiptId:null,ocrText:'',originalCurrency:x.currency,originalAmount:Math.abs(x.signed),exchangeRate:rate,importSource:p.kind,created:now,modified:now};
+      }
+      await V29_STORE_SAVE(t);count++;
+    }
+    await reloadData();V29.importPreview=null;closeSheet();render();toast(count+' statement transactions imported.');
+  }finally{V29.suppressUndo=false;}
+}

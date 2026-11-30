@@ -37,7 +37,8 @@ const v29MonthKeys = (count=6, end=TODAY.slice(0,7)) => {
 const v29FundKeys = ['card','cash','revolut'];
 const v29TotalAvailable = () => v29FundKeys.reduce((n,f)=>n+fundBalance(f),0);
 const v29Jar = () => savingsBalance();
-const v29DebtTotal = () => V29.debts.reduce((n,d)=>n+v29Num(d.currentBalance),0);
+const v29DebtEUR = d => v29Num(d.currentBalance) * ((!d.currency || d.currency==='EUR') ? 1 : (v29Num(d.rateToEUR)||0));
+const v29DebtTotal = () => V29.debts.reduce((n,d)=>n+v29DebtEUR(d),0);
 const v29Assets = () => v29TotalAvailable()+v29Jar()+ACCOUNTS.reduce((n,a)=>n+v29Num(a.balance),0);
 const v29NetWorth = () => v29Assets()-v29DebtTotal();
 const v29NormMerchant = s => String(s||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]/g,'');

@@ -790,3 +790,62 @@ analytics = function(){
 function v29AnalyticsDrill(i,type){
   const key=S.per==='month'?monthKey(Math.min(0,Number(S.amo||0))):TODAY.slice(0,7),keys=v29MonthKeys(6,key),k=keys[Number(i)];if(k)drillMonth(type,k,(type==='income'?'Income':'Spending')+' · '+monthName(k));
 }
+
+
+/* ---------- v29 navigation + settings integration ---------- */
+const V29_MORE_BASE = more;
+more = function(){
+  const planning=[
+    ['networth','◈','Net Worth'],
+    ['debts','◫','Debt Centre'],
+    ['goals','◎','Savings Goals'],
+    ['recurring','⟳','Bills & Recurring'],
+    ['watchlists','◉','Watchlists'],
+    ['imports','⇩','Statement Import'],
+    ['report','▥','Month-end Report']
+  ];
+  const manage=[
+    ['budgets','🎯','Budgets'],['receipts','🧾','Receipts'],['cats','🏷️','Categories'],
+    ['backup','💾','Export & Backup'],['settings','⚙️','Settings'],['profile','👤','Profile']
+  ];
+  return '<div class="v29-topbar"><div><span class="v29-eyebrow">TOOLS & PLANNING</span><h1>More</h1></div></div>'+
+    (deferredInstallPrompt?'<button class="btn install-btn" onclick="installApp()">Install Expense Vault</button>':'')+
+    '<div class="v29-more-section"><h2>Financial planning</h2><div class="v29-more-grid">'+planning.map(([k,i,n])=>'<button onclick="go(\''+k+'\')"><span>'+i+'</span><b>'+n+'</b><small>Open ›</small></button>').join('')+'</div></div>'+
+    '<div class="card"><h2>Manage app</h2>'+manage.map(([k,i,n])=>'<button class="item" onclick="go(\''+k+'\')"><span class="ico" style="background:var(--acc2)">'+i+'</span><b class="grow">'+n+'</b>›</button>').join('')+'</div>';
+};
+const V29_SETTINGS_BASE = settings;
+settings = function(){
+  return V29_SETTINGS_BASE()+
+    '<div class="card"><h2>Security</h2><button class="item" onclick="go(\'security\')"><span class="ico" style="background:var(--acc2)">🔐</span><div class="grow"><b>App lock</b><div class="mut">'+(V29.security.pinEnabled||V29.security.credentialId?'Protection configured':'Set PIN or device authentication')+'</div></div>›</button></div>'+
+    '<div class="card"><h2>Advanced finance</h2><button class="item" onclick="go(\'imports\')"><b class="grow">Statement import</b>›</button><button class="item" onclick="go(\'networth\')"><b class="grow">Net worth & accounts</b>›</button><button class="item" onclick="go(\'debts\')"><b class="grow">Debt tracking</b>›</button><p class="mut">Multi-currency fields are available inside income and expense forms. EUR remains the reporting/base currency.</p></div>';
+};
+
+const V29_SUBS = new Set([...SUBS,'networth','debts','goals','recurring','watchlists','imports','report','security']);
+render = function(){
+  const theme=S.theme==='system'?(matchMedia('(prefers-color-scheme:dark)').matches?'dark':'light'):S.theme;
+  document.documentElement.dataset.theme=theme;
+  document.documentElement.dataset.v29='true';
+  const on=V29_SUBS.has(S.v)?'more':S.v;
+  const viewFn={
+    home,tx:txView,analytics,more,accounts,budgets,receipts,cats,backup,settings,profile,
+    networth:networthV29,debts:debtsV29,goals:goalsV29,recurring:recurringV29,
+    watchlists:watchlistsV29,imports:importsV29,report:reportV29,security:securityV29
+  }[S.v]||home;
+  $('#app').innerHTML='<main id="main">'+viewFn()+'</main><nav aria-label="Main">'+NAV.map(([k,i,l])=>k==='add'
+    ?'<button class="fab" aria-label="Add transaction" onclick="addChoose()">'+i+'</button>'
+    :'<button class="'+(on===k?'on':'')+'" aria-current="'+(on===k?'page':'false')+'" onclick="go(\''+k+'\')"><span aria-hidden="true">'+i+'</span>'+l+'</button>').join('')+'</nav>';
+};
+
+async function v29Init(){
+  try{
+    await DB.open();
+    await reloadData();
+    await v29LoadMeta();
+    V29.ready=true;
+    render();
+    if(V29.security.pinEnabled||V29.security.credentialId) v29ShowLock();
+  }catch(e){
+    console.error('v29 initialization failed',e);
+  }
+}
+setTimeout(v29Init,0);

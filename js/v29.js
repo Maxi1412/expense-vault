@@ -417,3 +417,156 @@ function v29PaceDetail(){
   }).join('');
   sheet('<h2>Spending pace</h2><div class="card"><div class="row sp"><span>Status</span><b style="color:'+p.color+'">'+p.status+'</b></div><div class="row sp detail-row"><span>Spent</span><b>'+eur(p.spent)+'</b></div><div class="row sp detail-row"><span>Expected by today</span><b>'+eur(p.target)+'</b></div><div class="row sp detail-row"><span>Projected month end</span><b>'+eur(proj.projected)+'</b></div></div><div class="card"><h2>Day-by-day</h2>'+rows+'</div>',true);
 }
+
+
+/* ---------- Net Worth ---------- */
+function v29NetWorthHistory(months=8){
+  return v29MonthKeys(months).map(k=>{
+    const end=k+'-'+String(daysInMonthKey(k)).padStart(2,'0');
+    const hist=TX.filter(t=>t.date<=end);
+    const assets=v29FundKeys.reduce((n,f)=>n+fundBalance(f,hist),0)+savingsBalance(hist);
+    return {key:k,value:assets-v29DebtTotal()};
+  });
+}
+function networthV29(){
+  const bank=fundBalance('card'),cash=fundBalance('cash'),rev=fundBalance('revolut'),jar=v29Jar();
+  const manual=ACCOUNTS.reduce((n,a)=>n+v29Num(a.balance),0), assets=bank+cash+rev+jar+manual, liabilities=v29DebtTotal(), net=assets-liabilities;
+  const h=v29NetWorthHistory(8);
+  return back('Net Worth')+
+    '<div class="v29-hero3d compact"><span>Net worth</span><div class="v29-total '+(net>=0?'good':'bad')+'">'+eur(net)+'</div><div class="v29-hero-bottom"><button><span>Assets</span><b>'+eur(assets)+'</b></button><button><span>Liabilities</span><b>'+eur(liabilities)+'</b></button><button><span>Debt ratio</span><b>'+(assets?Math.round(liabilities/assets*100):0)+'%</b></button></div></div>'+
+    '<div class="card"><h2>Net worth trend</h2>'+v29SeriesChart(h.map(x=>x.value),h.map(x=>monthName(x.key).slice(0,3)),{label:'Net worth'})+'</div>'+
+    '<div class="grid2"><button class="card tap-card" onclick="fundActivity(\'card\')"><span class="mut">Bank / Card</span><b>'+eur(bank)+'</b></button><button class="card tap-card" onclick="fundActivity(\'cash\')"><span class="mut">Cash</span><b>'+eur(cash)+'</b></button><button class="card tap-card" onclick="fundActivity(\'revolut\')"><span class="mut">Revolut</span><b>'+eur(rev)+'</b></button><button class="card tap-card" onclick="savingsJarView()"><span class="mut">Savings Jar</span><b>'+eur(jar)+'</b></button></div>'+
+    (manual?'<div class="card"><div class="row sp"><h2>Manual assets</h2><b>'+eur(manual)+'</b></div><p class="mut">Balances from Accounts & Cash snapshots.</p></div>':'')+
+    '<button class="card funds-card" onclick="go(\'debts\')"><div><span class="mut">Tracked debt</span><b class="up">'+eur(liabilities)+'</b></div><span class="tap-more">Debt Centre ›</span></button>';
+}
+
+/* ---------- Debt Centre ---------- */
+function v29DebtProgress(d){
+  const orig=Math.max(v29Num(d.originalBalance),v29Num(d.currentBalance)), cur=v29Num(d.currentBalance);
+  return orig>0?Math.max(0,Math.min(100,(orig-cur)/orig*100)):0;
+}
+function v29DebtMonths(d){
+  const bal=v29Num(d.currentBalance), p=v29Num(d.monthlyPayment);
+  if(!(bal>0&&p>0)) return null;
+  const r=v29Num(d.interestRate)/1200;
+  if(r<=0) return Math.ceil(bal/p);
+  if(p<=bal*r) return null;
+  return Math.ceil(-Math.log(1-r*bal/p)/Math.log(1+r));
+}
+function v29DebtPayoffLabel(d){
+  const m=v29DebtMonths(d); if(m===null) return 'No payoff estimate';
+  const dt=new Date();dt.setMonth(dt.getMonth()+m);
+  return dt.toLocaleDateString('en-GB',{month:'short',year:'numeric'});
+}
+function debtsV29(){
+  const total=v29DebtTotal();
+  const cards=V29.debts.map((d,i)=>{
+    const p=v29DebtProgress(d),cur=v29Num(d.currentBalance),orig=v29Num(d.originalBalance);
+    return '<div class="card v29-debt-card"><div class="row sp"><div><span class="mut">'+esc(d.currency||'EUR')+'</span><h2>'+esc(d.name)+'</h2></div><button class="icon-btn category-edit" onclick="v29DebtForm('+i+')">✎</button></div>'+
+      '<div class="row sp"><div><span class="mut">Remaining</span><div class="detail-total up">'+Number(cur).toLocaleString('en-GB',{maximumFractionDigits:2})+' '+esc(d.currency||'EUR')+'</div></div><div class="v29-debt-ring">'+v29Ring(p,'repaid',v29DebtPayoffLabel(d),'var(--bad)')+'</div></div>'+
+      '<div class="bar" style="margin-top:12px"><i style="width:'+p+'%;background:var(--ok)"></i></div><div class="row sp mut" style="margin-top:6px"><span>Original '+Number(orig).toLocaleString('en-GB',{maximumFractionDigits:2})+'</span><span>'+p.toFixed(1)+'% repaid</span></div>'+
+      '<div class="btns"><button class="btn sec" onclick="v29DebtPayment('+i+')">Record payment</button><button class="btn ghost" onclick="v29DebtDetail('+i+')">Details</button></div></div>';
+  }).join('');
+  return back('Debt Centre')+
+    '<div class="v29-hero3d compact"><span>Total debt</span><div class="v29-total up">'+eur(total)+'</div><div class="v29-hero-bottom"><button><span>Debts</span><b>'+V29.debts.length+'</b></button><button><span>Paid this month</span><b>'+eur(sum(expenses(inMonth(TODAY.slice(0,7))).filter(t=>t.category==='Loans, Debt & Credit')))+'</b></button><button><span>Net worth</span><b>'+eur(v29NetWorth())+'</b></button></div></div>'+
+    (cards||empty('💳','No debts tracked','Add Thailand debt, vehicle finance, credit or loans here.'))+
+    '<button class="btn" onclick="v29DebtForm(-1)">Add debt</button>';
+}
+function v29DebtForm(i){
+  const d=V29.debts[i]||{id:uid('debt'),name:'',currency:'EUR',originalBalance:'',currentBalance:'',rateToEUR:1,interestRate:0,monthlyPayment:'',dueDay:'',notes:''};
+  sheet('<h2>'+(i<0?'Add debt':'Edit debt')+'</h2><label for="vdn">Name</label><input id="vdn" value="'+esc(d.name||'')+'" placeholder="e.g. Thailand debt">'+
+    '<div class="grid2"><div><label for="vdc">Currency</label><select id="vdc">'+['EUR','THB','GBP','USD','AUD'].map(x=>'<option '+(d.currency===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div><div><label for="vdr">Rate to EUR</label><input id="vdr" type="number" step="0.000001" value="'+esc(d.rateToEUR??1)+'"></div></div>'+
+    '<div class="grid2"><div><label for="vdo">Original balance</label><input id="vdo" type="number" step="0.01" value="'+esc(d.originalBalance??'')+'"></div><div><label for="vdcur">Current balance</label><input id="vdcur" type="number" step="0.01" value="'+esc(d.currentBalance??'')+'"></div></div>'+
+    '<div class="grid2"><div><label for="vdi">Interest % p.a.</label><input id="vdi" type="number" step="0.01" value="'+esc(d.interestRate??0)+'"></div><div><label for="vdm">Planned monthly payment</label><input id="vdm" type="number" step="0.01" value="'+esc(d.monthlyPayment??'')+'"></div></div>'+
+    '<label for="vddue">Due day (optional)</label><input id="vddue" type="number" min="1" max="31" value="'+esc(d.dueDay??'')+'"><label for="vdnotes">Notes</label><textarea id="vdnotes">'+esc(d.notes||'')+'</textarea><p id="vderr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteDebt('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveDebt('+i+')">Save</button></div>');
+}
+async function v29SaveDebt(i){
+  const name=$('#vdn').value.trim(), orig=parseFloat($('#vdo').value), cur=parseFloat($('#vdcur').value);
+  if(!name||!Number.isFinite(orig)||!Number.isFinite(cur)){ $('#vderr').textContent='Enter a name, original balance and current balance.'; return; }
+  const old=i>=0?V29.debts[i]:null;
+  const d={id:old?.id||uid('debt'),name,currency:$('#vdc').value,rateToEUR:parseFloat($('#vdr').value)||1,originalBalance:orig,currentBalance:cur,interestRate:parseFloat($('#vdi').value)||0,monthlyPayment:parseFloat($('#vdm').value)||0,dueDay:parseInt($('#vddue').value)||null,notes:$('#vdnotes').value.trim(),created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
+  if(i>=0)V29.debts[i]=d;else V29.debts.push(d);
+  await v29Save('debts',V29.debts); closeSheet(); render();
+}
+async function v29DeleteDebt(i){if(!confirm('Delete this debt tracker? Existing expense transactions will remain.'))return;V29.debts.splice(i,1);await v29Save('debts',V29.debts);closeSheet();render();}
+function v29DebtDetail(i){
+  const d=V29.debts[i];if(!d)return;
+  const p=v29DebtProgress(d), m=v29DebtMonths(d);
+  const related=expenses(TX).filter(t=>t.debtId===d.id||String(t.merchant||'').toLowerCase()===String(d.name).toLowerCase());
+  sheet('<h2>'+esc(d.name)+'</h2><div class="card"><div class="row sp detail-row"><span>Current balance</span><b>'+Number(d.currentBalance).toLocaleString('en-GB')+' '+esc(d.currency)+'</b></div><div class="row sp detail-row"><span>EUR equivalent</span><b>'+eur(v29DebtEUR(d))+'</b></div><div class="row sp detail-row"><span>Interest</span><b>'+v29Num(d.interestRate).toFixed(2)+'%</b></div><div class="row sp detail-row"><span>Planned payment</span><b>'+Number(d.monthlyPayment||0).toLocaleString('en-GB')+' '+esc(d.currency)+'</b></div><div class="row sp detail-row"><span>Estimated payoff</span><b>'+(m===null?'—':v29DebtPayoffLabel(d))+'</b></div><div class="row sp detail-row"><span>Progress</span><b>'+p.toFixed(1)+'%</b></div></div><div class="card"><h2>Linked payments</h2>'+(related.slice().reverse().map(txRow).join('')||'<p class="mut">No linked payments yet.</p>')+'</div>',true);
+}
+function v29DebtPayment(i){
+  const d=V29.debts[i];if(!d)return;
+  sheet('<h2>Record debt payment</h2><div class="card"><b>'+esc(d.name)+'</b><div class="mut">Remaining '+Number(d.currentBalance).toLocaleString('en-GB')+' '+esc(d.currency)+'</div></div><label for="vdpay">Amount paid (EUR)</label><input id="vdpay" class="amt-in" type="number" step="0.01"><label for="vdred">Debt reduction ('+esc(d.currency)+')</label><input id="vdred" type="number" step="0.01" placeholder="How much the debt balance reduces"><label for="vdpfund">Paid from</label><select id="vdpfund"><option value="card">Bank / Card</option><option value="revolut">Revolut</option><option value="cash">Cash</option></select><label for="vdpdate">Date</label><input id="vdpdate" type="date" value="'+TODAY+'"><label for="vdpnote">Notes</label><textarea id="vdpnote"></textarea><p id="vdperr" class="up"></p><button class="btn" onclick="v29SaveDebtPayment('+i+')">Save payment</button>');
+}
+async function v29SaveDebtPayment(i){
+  const d=V29.debts[i], amount=parseFloat($('#vdpay').value), reduction=parseFloat($('#vdred').value);
+  if(!(amount>0)||!(reduction>0)){ $('#vdperr').textContent='Enter the EUR payment and debt reduction.'; return; }
+  if(reduction>v29Num(d.currentBalance)+.001){$('#vdperr').textContent='Debt reduction exceeds the remaining balance.';return;}
+  const fund=$('#vdpfund').value, now=new Date().toISOString();
+  const t={id:uid('e'),type:'expense',date:$('#vdpdate').value||TODAY,time:new Date().toTimeString().slice(0,5),merchant:d.name,amount,receiptTotal:amount,taxTotal:0,personalTax:0,taxRates:[],receiptSubtotal:amount,subtotal:amount,category:'Loans, Debt & Credit',subcategory:'Debt repayment',payment:fund==='revolut'?'Revolut':fund==='cash'?'Cash':'Bank Transfer',fund,notes:$('#vdpnote').value.trim(),receiptId:null,ocrText:'',debtId:d.id,originalCurrency:d.currency,originalAmount:reduction,exchangeRate:d.currency==='EUR'?1:amount/reduction,created:now,modified:now};
+  await store.save(t);
+  d.currentBalance=Math.max(0,v29Num(d.currentBalance)-reduction);d.modified=now;await v29Save('debts',V29.debts);closeSheet();render();
+}
+
+/* ---------- Savings Goals ---------- */
+function v29GoalCurrent(g){return g.linked==='jar'?v29Jar():v29Num(g.current);}
+function goalsV29(){
+  const rows=V29.goals.map((g,i)=>{const cur=v29GoalCurrent(g),target=v29Num(g.target),p=v29Pct(cur,target),left=Math.max(0,target-cur);return '<div class="card v29-goal-card"><div class="row sp"><div><span class="v29-goal-emoji">'+esc(g.emoji||'🎯')+'</span><b>'+esc(g.name)+'</b></div><button class="icon-btn category-edit" onclick="v29GoalForm('+i+')">✎</button></div><div class="row sp" style="margin-top:12px"><div><span class="mut">Saved</span><div class="detail-total">'+eur(cur)+'</div></div>'+v29Ring(p,'complete',g.targetDate?new Date(g.targetDate+'T12:00:00').toLocaleDateString('en-GB',{month:'short',year:'numeric'}):'','var(--ok)')+'</div><div class="bar"><i style="width:'+p+'%;background:var(--ok)"></i></div><div class="row sp mut" style="margin-top:7px"><span>'+eur(left)+' remaining</span><span>'+esc(g.linked==='jar'?'Linked to Savings Jar':'Manual progress')+'</span></div>'+(g.linked!=='jar'?'<button class="btn sec" style="margin-top:12px" onclick="v29GoalContribute('+i+')">Update progress</button>':'')+'</div>';}).join('');
+  return back('Savings Goals')+(rows||empty('🎯','No savings goals','Create a goal for an emergency fund, holiday, purchase or project.'))+'<button class="btn" onclick="v29GoalForm(-1)">New goal</button>';
+}
+function v29GoalForm(i){
+  const g=V29.goals[i]||{id:uid('goal'),name:'',emoji:'🎯',target:'',current:0,targetDate:'',linked:'manual',notes:''};
+  sheet('<h2>'+(i<0?'New savings goal':'Edit savings goal')+'</h2><div class="grid2"><div><label for="vge">Icon</label><input id="vge" value="'+esc(g.emoji||'🎯')+'"></div><div><label for="vgn">Name</label><input id="vgn" value="'+esc(g.name||'')+'"></div></div><label for="vgt">Target amount</label><input id="vgt" type="number" step="0.01" value="'+esc(g.target??'')+'"><label for="vgd">Target date</label><input id="vgd" type="date" value="'+esc(g.targetDate||'')+'"><label for="vgl">Progress source</label><select id="vgl"><option value="manual" '+(g.linked!=='jar'?'selected':'')+'>Manual goal balance</option><option value="jar" '+(g.linked==='jar'?'selected':'')+'>Link to Savings Jar</option></select><label for="vgc">Current saved (manual)</label><input id="vgc" type="number" step="0.01" value="'+esc(g.current??0)+'"><label for="vgnote">Notes</label><textarea id="vgnote">'+esc(g.notes||'')+'</textarea><p id="vgerr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteGoal('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveGoal('+i+')">Save</button></div>');
+}
+async function v29SaveGoal(i){
+  const name=$('#vgn').value.trim(),target=parseFloat($('#vgt').value);if(!name||!(target>0)){ $('#vgerr').textContent='Enter a name and target.';return;}
+  const old=i>=0?V29.goals[i]:null,g={id:old?.id||uid('goal'),name,emoji:$('#vge').value.trim()||'🎯',target,current:Math.max(0,parseFloat($('#vgc').value)||0),targetDate:$('#vgd').value,linked:$('#vgl').value,notes:$('#vgnote').value.trim(),created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
+  if(i>=0)V29.goals[i]=g;else V29.goals.push(g);await v29Save('goals',V29.goals);closeSheet();render();
+}
+async function v29DeleteGoal(i){if(!confirm('Delete this savings goal?'))return;V29.goals.splice(i,1);await v29Save('goals',V29.goals);closeSheet();render();}
+function v29GoalContribute(i){const g=V29.goals[i];sheet('<h2>Update '+esc(g.name)+'</h2><label for="vgadd">Add to goal progress</label><input id="vgadd" class="amt-in" type="number" step="0.01"><p class="mut">This updates goal tracking only; it does not move cash between accounts.</p><button class="btn" onclick="v29ApplyGoalContribution('+i+')">Update</button>');}
+async function v29ApplyGoalContribution(i){const v=parseFloat($('#vgadd').value);if(!(v>0))return;V29.goals[i].current=v29Num(V29.goals[i].current)+v;V29.goals[i].modified=new Date().toISOString();await v29Save('goals',V29.goals);closeSheet();render();}
+
+/* ---------- Recurring bills and income ---------- */
+function recurringV29(){
+  const up=v29Upcoming(90);
+  const rows=V29.recurring.map((r,i)=>{const next=v29RecurringNextDate(r);return '<div class="card v29-rec-card"><div class="row sp"><div><span class="tag '+(r.type==='income'?'ok':'wn')+'">'+esc(r.type||'expense')+'</span><h2>'+esc(r.name)+'</h2></div><button class="icon-btn category-edit" onclick="v29RecurringForm('+i+')">✎</button></div><div class="row sp"><div><span class="mut">Next</span><b>'+ (next?fd(next):'Paused') +'</b></div><div class="v29-rec-amt '+(r.type==='income'?'income-amt':'')+'">'+(r.type==='income'?'+':'-')+eur(r.amount)+'</div></div><div class="mut">'+esc(r.frequency||'monthly')+' · '+esc(fundLabel(r.fund||'card'))+'</div></div>';}).join('');
+  return back('Recurring Bills & Income')+'<div class="card"><div class="row sp"><div><span class="mut">Next 30 days</span><div class="detail-total">'+eur(sum(up.filter(x=>x.type!=='income'&&x._next<=add(TODAY,30))))+'</div></div><div><span class="mut">Expected income</span><div class="detail-total income-amt">'+eur(sum(up.filter(x=>x.type==='income'&&x._next<=add(TODAY,30))))+'</div></div></div></div>'+ (rows||empty('⟳','No recurring items','Add regular bills, subscriptions, salary or other expected income.'))+'<button class="btn" onclick="v29RecurringForm(-1)">Add recurring item</button>';
+}
+function v29RecurringForm(i){
+  const r=V29.recurring[i]||{id:uid('rec'),name:'',type:'expense',amount:'',category:'Subscriptions',fund:'card',frequency:'monthly',nextDate:TODAY,active:true,notes:''};
+  sheet('<h2>'+(i<0?'Add recurring item':'Edit recurring item')+'</h2><label for="vrn">Name</label><input id="vrn" value="'+esc(r.name||'')+'" placeholder="e.g. Phone, Salary, Netflix"><div class="grid2"><div><label for="vrt">Type</label><select id="vrt"><option value="expense" '+(r.type!=='income'?'selected':'')+'>Expense</option><option value="income" '+(r.type==='income'?'selected':'')+'>Income</option></select></div><div><label for="vra">Amount</label><input id="vra" type="number" step="0.01" value="'+esc(r.amount??'')+'"></div></div><div class="grid2"><div><label for="vrf">Frequency</label><select id="vrf">'+['weekly','monthly','yearly'].map(x=>'<option '+(r.frequency===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div><div><label for="vrdate">Next date</label><input id="vrdate" type="date" value="'+esc(r.nextDate||TODAY)+'"></div></div><label for="vrcat">Category</label><select id="vrcat">'+CATS.map(x=>'<option '+(r.category===x.name?'selected':'')+'>'+esc(x.name)+'</option>').join('')+'</select><label for="vrfund">Account</label><select id="vrfund">'+v29FundKeys.map(x=>'<option value="'+x+'" '+(r.fund===x?'selected':'')+'>'+fundLabel(x)+'</option>').join('')+'</select><label class="check"><input id="vractive" type="checkbox" '+(r.active!==false?'checked':'')+'> Active</label><label for="vrnote">Notes</label><textarea id="vrnote">'+esc(r.notes||'')+'</textarea><p id="vrerr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteRecurring('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveRecurring('+i+')">Save</button></div>');
+}
+async function v29SaveRecurring(i){
+  const name=$('#vrn').value.trim(),amount=parseFloat($('#vra').value);if(!name||!(amount>0)){ $('#vrerr').textContent='Enter a name and amount.';return;}
+  const old=i>=0?V29.recurring[i]:null,r={id:old?.id||uid('rec'),name,type:$('#vrt').value,amount,frequency:$('#vrf').value,nextDate:$('#vrdate').value||TODAY,category:$('#vrcat').value,fund:$('#vrfund').value,active:$('#vractive').checked,notes:$('#vrnote').value.trim(),created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
+  if(i>=0)V29.recurring[i]=r;else V29.recurring.push(r);await v29Save('recurring',V29.recurring);closeSheet();render();
+}
+async function v29DeleteRecurring(i){if(!confirm('Delete this recurring item?'))return;V29.recurring.splice(i,1);await v29Save('recurring',V29.recurring);closeSheet();render();}
+
+/* ---------- Watchlists ---------- */
+function watchlistsV29(){
+  const rows=V29.watchlists.map((w,i)=>{const s=v29WatchSummary(w),p=s.target?v29Pct(s.spent,s.target):0;return '<div class="card v29-watch-card"><div class="row sp"><div><span class="mut">'+esc(w.mode==='merchant'?'Merchant':'Category')+'</span><h2>'+esc(w.name)+'</h2></div><button class="icon-btn category-edit" onclick="v29WatchForm('+i+')">✎</button></div><div class="row sp"><div><span class="mut">This month</span><div class="detail-total">'+eur(s.spent)+'</div></div><div><span class="mut">Projected</span><b>'+eur(s.projected)+'</b></div></div>'+(s.target?'<div class="bar" style="margin-top:12px"><i style="width:'+Math.min(100,p)+'%;background:'+(p>100?'var(--bad)':'var(--acc)')+'"></i></div><div class="row sp mut" style="margin-top:6px"><span>Target '+eur(s.target)+'</span><span>'+Math.round(p)+'%</span></div>':'')+'<div class="row sp mut" style="margin-top:8px"><span>3-month average</span><b>'+eur(s.avg)+'</b></div><button class="detail-link" onclick="v29WatchDetail('+i+')">View monthly trend ›</button></div>';}).join('');
+  return back('Watchlists')+(rows||empty('◉','No watchlists','Track a category or merchant you want to monitor closely.'))+'<button class="btn" onclick="v29WatchForm(-1)">Create watchlist</button>';
+}
+function v29WatchForm(i){
+  const w=V29.watchlists[i]||{id:uid('watch'),name:'',mode:'category',value:'Groceries',target:''};
+  sheet('<h2>'+(i<0?'Create watchlist':'Edit watchlist')+'</h2><label for="vwn">Name</label><input id="vwn" value="'+esc(w.name||'')+'"><label for="vwm">Track by</label><select id="vwm" onchange="v29WatchModeChanged()"><option value="category" '+(w.mode!=='merchant'?'selected':'')+'>Category</option><option value="merchant" '+(w.mode==='merchant'?'selected':'')+'>Merchant / Payee</option></select><div id="vwvalue"></div><label for="vwt">Monthly target (optional)</label><input id="vwt" type="number" step="0.01" value="'+esc(w.target??'')+'"><p id="vwerr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteWatch('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveWatch('+i+')">Save</button></div>');
+  window._v29WatchEdit={i,value:w.value};v29WatchModeChanged(w.value);
+}
+function v29WatchModeChanged(value){
+  const mode=$('#vwm')?.value||'category', el=$('#vwvalue');if(!el)return;
+  if(mode==='category')el.innerHTML='<label for="vwv">Category</label><select id="vwv">'+CATS.map(c=>'<option '+((value||window._v29WatchEdit?.value)===c.name?'selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select>';
+  else {const merchants=[...new Set(expenses(TX).map(t=>t.merchant).filter(Boolean))].sort();el.innerHTML='<label for="vwv">Merchant</label><input id="vwv" list="vwmList" value="'+esc(value||window._v29WatchEdit?.value||'')+'"><datalist id="vwmList">'+merchants.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist>';}
+}
+async function v29SaveWatch(i){
+  const name=$('#vwn').value.trim(),value=$('#vwv').value.trim();if(!name||!value){$('#vwerr').textContent='Enter a name and value to track.';return;}
+  const old=i>=0?V29.watchlists[i]:null,w={id:old?.id||uid('watch'),name,mode:$('#vwm').value,value,target:parseFloat($('#vwt').value)||0,created:old?.created||new Date().toISOString(),modified:new Date().toISOString()};
+  if(i>=0)V29.watchlists[i]=w;else V29.watchlists.push(w);await v29Save('watchlists',V29.watchlists);closeSheet();render();
+}
+async function v29DeleteWatch(i){if(!confirm('Delete this watchlist?'))return;V29.watchlists.splice(i,1);await v29Save('watchlists',V29.watchlists);closeSheet();render();}
+function v29WatchDetail(i){
+  const w=V29.watchlists[i];if(!w)return;const keys=v29MonthKeys(12),match=t=>w.mode==='merchant'?String(t.merchant||'').toLowerCase().includes(String(w.value).toLowerCase()):t.category===w.value,vals=keys.map(k=>sum(expenses(inMonth(k)).filter(match))),avg=vals.slice(0,-1).length?sum(vals.slice(0,-1).map(v=>({amount:v})))/vals.slice(0,-1).length:0;
+  sheet('<h2>'+esc(w.name)+'</h2><div class="card"><span class="mut">'+esc(w.mode)+' · '+esc(w.value)+'</span>'+v29SeriesChart(vals,keys.map(k=>monthName(k).slice(0,3)),{label:w.name})+'<div class="row sp"><span>Historical average</span><b>'+eur(avg)+'</b></div></div><div class="card"><h2>Current month transactions</h2>'+expenses(inMonth(TODAY.slice(0,7))).filter(match).map(txRow).join('')+'</div>',true);
+}

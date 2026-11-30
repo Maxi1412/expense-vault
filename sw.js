@@ -1,4 +1,4 @@
-const CACHE = 'expense-vault-v29';
+const CACHE = 'expense-vault-v29.1';
 const APP_SHELL = [
   './', './index.html', './css/styles.css', './css/v29.css', './js/data.js', './js/db.js', './js/app.js', './js/v29.js',
   './manifest.webmanifest', './icons/icon.svg'

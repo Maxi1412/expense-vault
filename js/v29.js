@@ -223,3 +223,196 @@ function securityV29(){
     (V29.security.credentialId?'<span class="tag ok">Configured</span>':'<button class="btn sec" onclick="v29SetupBiometric()">Set up device authentication</button>')+
     '</div>';
 }
+
+
+/* ---------- modern interactive charts ---------- */
+function v29RangeMonths(){
+  return V29.prefs.dashboardRange==='3m'?3:V29.prefs.dashboardRange==='12m'?12:6;
+}
+async function v29SetDashboardRange(v){
+  V29.prefs.dashboardRange=v; await v29Save('prefs',V29.prefs); render();
+}
+function v29SeriesChart(values,labels,opts={}){
+  const w=560,h=170,pad=24,max=Math.max(1,...values.map(v=>Math.max(0,v))),min=Math.min(0,...values);
+  const span=Math.max(1,max-min), n=Math.max(1,values.length-1);
+  const pts=values.map((v,i)=>({x:pad+(w-pad*2)*(i/n||0),y:pad+(h-pad*2)*(1-(v-min)/span),v,label:labels[i]}));
+  const path=pts.map((p,i)=>(i?'L':'M')+p.x.toFixed(1)+' '+p.y.toFixed(1)).join(' ');
+  const area=pts.length?path+' L '+pts[pts.length-1].x+' '+(h-pad)+' L '+pts[0].x+' '+(h-pad)+' Z':'';
+  const gid='g'+Math.random().toString(36).slice(2,7);
+  const action=opts.action||'';
+  return '<div class="v29-chart '+(opts.className||'')+'"><svg viewBox="0 0 '+w+' '+h+'" preserveAspectRatio="none" role="img" aria-label="'+esc(opts.label||'Financial trend')+'">'+
+    '<defs><linearGradient id="'+gid+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="'+(opts.color||'var(--acc)')+'" stop-opacity=".35"/><stop offset="100%" stop-color="'+(opts.color||'var(--acc)')+'" stop-opacity="0"/></linearGradient></defs>'+
+    '<path d="'+area+'" fill="url(#'+gid+')" class="v29-area"/><path d="'+path+'" fill="none" stroke="'+(opts.color||'var(--acc)')+'" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" class="v29-line"/>'+
+    pts.map((p,i)=>'<g class="v29-point" '+(action?'onclick="'+action.replaceAll('{i}',i).replaceAll('{label}',String(p.label).replace(/'/g,"\\'"))+'"':'')+'><circle cx="'+p.x+'" cy="'+p.y+'" r="7"/><title>'+esc(String(p.label))+' · '+eur(p.v)+'</title></g>').join('')+
+    '</svg><div class="v29-chart-labels">'+labels.map((l,i)=>'<span class="'+(i===0||i===labels.length-1||labels.length<=6?'show':'')+'">'+esc(String(l))+'</span>').join('')+'</div></div>';
+}
+function v29StackedMonthChart(keys){
+  const max=Math.max(1,...keys.map(k=>Math.max(incomeSum(inMonth(k)),expenseSum(inMonth(k)))));
+  return '<div class="v29-stacked-chart">'+keys.map(k=>{
+    const inc=incomeSum(inMonth(k)),out=expenseSum(inMonth(k)),net=inc-out;
+    return '<button onclick="drillMonth(\'all\',\''+k+'\',\''+jsarg(monthName(k))+'\')" class="v29-stack-col"><div class="v29-stack-bars"><i class="income" style="height:'+(inc/max*100)+'%"></i><i class="expense" style="height:'+(out/max*100)+'%"></i></div><b class="'+(net>=0?'income-amt':'up')+'">'+(net>=0?'+':'')+eur(net)+'</b><span>'+esc(monthName(k).slice(0,3))+'</span></button>';
+  }).join('')+'</div>';
+}
+function v29Ring(value,label,sub,color='var(--acc)'){
+  const p=Math.max(0,Math.min(100,value));
+  return '<div class="v29-ring-wrap"><div class="v29-ring" style="--p:'+p+';--ring:'+color+'"><div><b>'+Math.round(p)+'%</b><span>'+esc(label)+'</span></div></div><small>'+esc(sub||'')+'</small></div>';
+}
+function v29Heatmap(key){
+  const dim=daysInMonthKey(key), first=new Date(+key.slice(0,4),+key.slice(5)-1,1).getDay();
+  const vals=Array.from({length:dim},(_,i)=>expenseSum(TX.filter(t=>t.date===key+'-'+String(i+1).padStart(2,'0'))));
+  const max=Math.max(1,...vals), blanks=Array.from({length:first},()=>'<span class="v29-heat blank"></span>').join('');
+  return '<div class="v29-weekheads">'+['S','M','T','W','T','F','S'].map(x=>'<span>'+x+'</span>').join('')+'</div><div class="v29-heatmap">'+blanks+
+    vals.map((v,i)=>{const a=v/max;return '<button class="v29-heat" style="--heat:'+a+'" onclick="drillPeriod(\'expense\',\''+key+'-'+String(i+1).padStart(2,'0')+'\',\''+key+'-'+String(i+1).padStart(2,'0')+'\',\'Expenses · '+(i+1)+' '+jsarg(monthName(key))+'\')" title="'+eur(v)+'"><span>'+(i+1)+'</span><b>'+ (v?eur(v):'') +'</b></button>';}).join('')+
+    '</div>';
+}
+function v29Sankey(key){
+  const l=expenses(inMonth(key)), total=expenseSum(l), cats=byCat(l).slice(0,5);
+  if(!total) return '<p class="mut">No spending flow to display yet.</p>';
+  const w=560,h=Math.max(230,70+cats.length*42), income=incomeSum(inMonth(key)), leftY=h/2;
+  let cy=30;
+  const paths=cats.map(([name,v],i)=>{
+    const y=cy+18; cy+=42;
+    const sw=Math.max(3,Math.min(28,v/total*42));
+    return '<path d="M 115 '+leftY+' C 245 '+leftY+', 250 '+y+', 390 '+y+'" stroke="'+cat(name).color+'" stroke-width="'+sw+'" fill="none" opacity=".58"/>'+
+      '<g onclick="drillCategory(\''+jsarg(name)+'\',\''+key+'\')" class="v29-flow-node"><rect x="390" y="'+(y-14)+'" width="145" height="28" rx="10" fill="'+cat(name).color+'22" stroke="'+cat(name).color+'"/><text x="400" y="'+(y+4)+'">'+esc(name)+' · '+eur(v)+'</text></g>';
+  }).join('');
+  return '<div class="v29-sankey"><svg viewBox="0 0 '+w+' '+h+'"><rect x="20" y="'+(leftY-28)+'" width="95" height="56" rx="16" class="v29-flow-source"/><text x="34" y="'+(leftY-4)+'">Income</text><text x="34" y="'+(leftY+16)+'">'+eur(income)+'</text>'+
+    '<path d="M 115 '+leftY+' C 175 '+leftY+', 205 '+leftY+', 250 '+leftY+'" stroke="var(--ok)" stroke-width="22" opacity=".22" fill="none"/>'+
+    paths+'</svg></div>';
+}
+
+/* ---------- pace, forecast and insight engine ---------- */
+function v29HistoricalSameDay(day,months=3){
+  const vals=[];
+  for(let o=-1;o>=-months;o--){
+    const k=monthKey(o), d=Math.min(day,daysInMonthKey(k));
+    vals.push(expenseSum(expenses(inMonth(k)).filter(t=>+t.date.slice(8)<=d)));
+  }
+  return vals.length?vals.reduce((a,b)=>a+b,0)/vals.length:0;
+}
+function v29Pace(){
+  const k=TODAY.slice(0,7), day=+TODAY.slice(8), dim=daysInMonthKey(k), spent=expenseSum(inMonth(k));
+  const budget=v29Num(SETTINGS.monthlyBudget);
+  const target=budget>0?budget*(day/dim):v29HistoricalSameDay(day,3);
+  const ratio=target>0?spent/target:1;
+  const status=ratio>1.12?'Fast':ratio<.88?'Slow':'On pace';
+  const color=ratio>1.12?'var(--bad)':ratio<.88?'var(--ok)':'var(--warn)';
+  return {spent,target,ratio,status,color,percent:Math.min(140,ratio*100),idealPct:day/dim*100};
+}
+function v29Projection(){
+  const k=TODAY.slice(0,7), day=Math.max(1,+TODAY.slice(8)), dim=daysInMonthKey(k), spent=expenseSum(inMonth(k));
+  const runRate=spent/day*dim;
+  const hist=v29MonthKeys(3,shiftMonthKey(k,-1)).map(x=>expenseSum(inMonth(x)));
+  const histAvg=hist.length?hist.reduce((a,b)=>a+b,0)/hist.length:runRate;
+  const projected=day<5?histAvg*.7+runRate*.3:runRate*.65+histAvg*.35;
+  const optimistic=Math.max(spent,projected*.9), high=projected*1.12;
+  return {projected,optimistic,high,runRate,histAvg};
+}
+function v29RecurringNextDate(r,from=TODAY){
+  if(!r.active) return null;
+  let d=r.nextDate||r.startDate||from;
+  if(d>=from) return d;
+  let x=D(d), guard=0;
+  while(ds(x)<from && guard++<500){
+    if(r.frequency==='weekly') x.setDate(x.getDate()+7);
+    else if(r.frequency==='yearly') x.setFullYear(x.getFullYear()+1);
+    else x.setMonth(x.getMonth()+1);
+  }
+  return ds(x);
+}
+function v29Upcoming(days=31){
+  const to=add(TODAY,days);
+  return V29.recurring.map(r=>({...r,_next:v29RecurringNextDate(r)})).filter(r=>r._next&&r._next>=TODAY&&r._next<=to).sort((a,b)=>a._next.localeCompare(b._next));
+}
+function v29Insights(){
+  const k=TODAY.slice(0,7), pk=shiftMonthKey(k,-1), day=+TODAY.slice(8);
+  const cur=expenses(inMonth(k)), prev=expenses(inMonth(pk)).filter(t=>+t.date.slice(8)<=Math.min(day,daysInMonthKey(pk)));
+  const curMap=Object.fromEntries(byCat(cur)), prevMap=Object.fromEntries(byCat(prev));
+  const names=[...new Set([...Object.keys(curMap),...Object.keys(prevMap)])];
+  const changes=names.map(n=>({name:n,now:curMap[n]||0,prev:prevMap[n]||0,diff:(curMap[n]||0)-(prevMap[n]||0)})).sort((a,b)=>Math.abs(b.diff)-Math.abs(a.diff));
+  const out=expenseSum(cur), inc=incomeSum(inMonth(k)), jar=savingsBalance(inMonth(k)), proj=v29Projection();
+  const list=[];
+  if(changes[0]&&Math.abs(changes[0].diff)>=10) list.push({icon:changes[0].diff>0?'↗':'↘',title:changes[0].name+(changes[0].diff>0?' increased':' decreased'),text:eur(Math.abs(changes[0].diff))+' vs the same point last month',tone:changes[0].diff>0?'bad':'good'});
+  if(inc>0) list.push({icon:'◔',title:'Savings rate',text:Math.max(-999,(inc-out)/inc*100).toFixed(1)+'% of this month’s income remains after spending',tone:inc>=out?'good':'bad'});
+  list.push({icon:'◎',title:'Month-end projection',text:'Expected spending '+eur(proj.projected)+' at the current/historical pace',tone:'neutral'});
+  if(jar) list.push({icon:'🪙',title:'Savings Jar',text:(jar>=0?'+':'')+eur(jar)+' net change this month',tone:'good'});
+  return list.slice(0,4);
+}
+function v29WatchSummary(w){
+  const k=TODAY.slice(0,7), l=expenses(inMonth(k));
+  const match=t=>w.mode==='merchant'?String(t.merchant||'').toLowerCase().includes(String(w.value||'').toLowerCase()):t.category===w.value;
+  const spent=sum(l.filter(match));
+  const hist=v29MonthKeys(3,shiftMonthKey(k,-1)).map(m=>sum(expenses(inMonth(m)).filter(match)));
+  const avg=hist.length?hist.reduce((a,b)=>a+b,0)/hist.length:0;
+  const day=Math.max(1,+TODAY.slice(8)), projected=spent/day*daysInMonthKey(k);
+  return {spent,avg,projected,target:v29Num(w.target)};
+}
+
+/* ---------- account-specific dashboards ---------- */
+function v29BalanceHistory(fund,months=8){
+  return v29MonthKeys(months).map(k=>{
+    const end=k+'-'+String(daysInMonthKey(k)).padStart(2,'0');
+    return {key:k,value:fundBalance(fund,TX.filter(t=>t.date<=end))};
+  });
+}
+const V29_FUND_ACTIVITY = fundActivity;
+fundActivity = function(fund){
+  const l=TX.filter(t=>t.type==='transfer'?(t.fromFund===fund||t.toFund===fund):fundOf(t)===fund).sort((a,b)=>b.date.localeCompare(a.date)||String(b.time||'').localeCompare(String(a.time||'')));
+  const bal=fundBalance(fund), month=inMonth(TODAY.slice(0,7));
+  const inc=incomeSum(month.filter(t=>t.type!=='transfer'&&fundOf(t)===fund));
+  const out=expenseSum(month.filter(t=>t.type!=='transfer'&&fundOf(t)===fund));
+  const tin=sum(month.filter(t=>t.type==='transfer'&&t.toFund===fund)), tout=sum(month.filter(t=>t.type==='transfer'&&t.fromFund===fund));
+  const h=v29BalanceHistory(fund,8);
+  sheet('<div class="v29-account-head"><div class="v29-account-icon">'+(fund==='cash'?'💶':fund==='revolut'?'💠':'💳')+'</div><div><h2>'+esc(fundLabel(fund))+'</h2><span class="mut">Account dashboard</span></div></div>'+
+    '<div class="v29-balance-hero"><span>Current balance</span><div class="big">'+eur(bal)+'</div><div class="v29-mini-kpis"><b>+'+eur(inc+tin)+' in</b><b>-'+eur(out+tout)+' out</b></div></div>'+
+    '<div class="card"><div class="row sp"><h2>Balance history</h2><span class="mut">8 months</span></div>'+v29SeriesChart(h.map(x=>x.value),h.map(x=>monthName(x.key).slice(0,3)),{label:fundLabel(fund)+' balance'})+'</div>'+
+    '<div class="grid2"><div class="card stat"><span class="mut">Income this month</span><b class="income-amt">'+eur(inc)+'</b></div><div class="card stat"><span class="mut">Spending this month</span><b>'+eur(out)+'</b></div><div class="card stat"><span class="mut">Transfers in</span><b>'+eur(tin)+'</b></div><div class="card stat"><span class="mut">Transfers out</span><b>'+eur(tout)+'</b></div></div>'+
+    '<div class="card"><div class="row sp"><h2>Recent activity</h2><span class="mut">'+l.length+' entries</span></div>'+l.slice(0,12).map(txRow).join('')+'</div>',true);
+};
+
+/* ---------- Dashboard V2 ---------- */
+home = function(){
+  const k=monthKey(S.mo), current=S.mo===0, l=inMonth(k), out=expenseSum(l), inc=incomeSum(l), net=inc-out;
+  if(!current) return v29PastMonthHome(k,l,inc,out,net);
+  const card=fundBalance('card'),cash=fundBalance('cash'),revolut=fundBalance('revolut'),jar=v29Jar(),total=v29TotalAvailable();
+  const pace=v29Pace(), proj=v29Projection(), upcoming=v29Upcoming(31), upcomingOut=sum(upcoming.filter(r=>r.type!=='income'));
+  const safe=Math.max(0,total-upcomingOut), keys=v29MonthKeys(v29RangeMonths()), insights=v29Insights();
+  const rangeVals=keys.map(x=>expenseSum(inMonth(x)));
+  const debt=v29DebtTotal(), goalCount=V29.goals.length;
+  const nw=v29NetWorth();
+  const watch=V29.watchlists.slice(0,2).map(w=>({w,s:v29WatchSummary(w)}));
+  return '<div class="v29-orb v29-orb-a"></div><div class="v29-orb v29-orb-b"></div>'+
+    '<div class="v29-topbar"><div><span class="v29-eyebrow">'+esc(monthName(k))+'</span><h1>Financial Command</h1></div><button class="v29-search" onclick="gsearch()">⌕</button></div>'+
+    '<section class="v29-hero3d"><div class="v29-hero-glow"></div><div class="row sp"><span>Total available</span><span class="v29-live-dot">LIVE</span></div><div class="v29-total">'+eur(total)+'</div>'+
+      '<div class="v29-account-strip"><button onclick="fundActivity(\'card\')"><span>💳 Bank</span><b>'+eur(card)+'</b></button><button onclick="fundActivity(\'cash\')"><span>💶 Cash</span><b>'+eur(cash)+'</b></button><button onclick="fundActivity(\'revolut\')"><span>💠 Revolut</span><b>'+eur(revolut)+'</b></button><button onclick="savingsJarView()"><span>🪙 Jar</span><b>'+eur(jar)+'</b></button></div>'+
+      '<div class="v29-hero-bottom"><button onclick="monthOverview(\''+k+'\')"><span>Month net</span><b class="'+(net>=0?'good':'bad')+'">'+(net>=0?'+':'')+eur(net)+'</b></button><button onclick="networthV29()"><span>Net worth</span><b>'+eur(nw)+'</b></button><button onclick="recurringV29()"><span>Upcoming</span><b>'+eur(upcomingOut)+'</b></button></div></section>'+
+    '<div class="v29-command-grid"><div class="v29-glass-card"><div class="row sp"><div><span class="mut">Safe to spend</span><h2>'+eur(safe)+'</h2></div>'+v29Ring(pace.idealPct,'month elapsed',pace.status,pace.color)+'</div><p class="mut">Available funds minus scheduled expenses in the next 31 days.</p></div>'+
+      '<button class="v29-glass-card v29-pace-card" onclick="v29PaceDetail()"><div class="row sp"><div><span class="mut">Spending pace</span><h2>'+pace.status+'</h2></div><span class="v29-status-dot" style="background:'+pace.color+'"></span></div><div class="v29-pace-track"><i style="width:'+Math.min(100,pace.ratio*100)+'%;background:'+pace.color+'"></i><em style="left:'+Math.min(100,pace.idealPct)+'%"></em></div><div class="row sp mut"><span>'+eur(pace.spent)+' spent</span><span>Target '+eur(pace.target)+'</span></div></button></div>'+
+    '<div class="card v29-chart-card"><div class="row sp"><div><span class="mut">Spending trajectory</span><h2>'+v29RangeMonths()+' month trend</h2></div><div class="v29-segment">'+['3m','6m','12m'].map(x=>'<button class="'+(V29.prefs.dashboardRange===x?'on':'')+'" onclick="v29SetDashboardRange(\''+x+'\')">'+x.toUpperCase()+'</button>').join('')+'</div></div>'+
+      v29SeriesChart(rangeVals,keys.map(x=>monthName(x).slice(0,3)),{label:'Monthly spending',action:"v29DrillRangeMonth('{i}')"})+
+      '<div class="row sp v29-projection"><span>Projected month end</span><b>'+eur(proj.projected)+'</b></div><div class="v29-scenarios"><span>Low '+eur(proj.optimistic)+'</span><span>Expected '+eur(proj.projected)+'</span><span>High '+eur(proj.high)+'</span></div></div>'+
+    '<div class="card"><div class="row sp"><div><span class="mut">Cash flow</span><h2>Where your money flows</h2></div><button class="detail-link" onclick="go(\'analytics\')">Analytics ›</button></div>'+v29Sankey(k)+'</div>'+
+    '<div class="card"><div class="row sp"><div><span class="mut">Spending heatmap</span><h2>'+esc(monthName(k))+'</h2></div><button class="detail-link" onclick="dailySpendingBreakdown(\''+k+'\')">Days ›</button></div>'+v29Heatmap(k)+'</div>'+
+    '<div class="v29-insight-grid">'+insights.map(x=>'<div class="v29-insight '+x.tone+'"><span>'+x.icon+'</span><div><b>'+esc(x.title)+'</b><p>'+esc(x.text)+'</p></div></div>').join('')+'</div>'+
+    (debt>0||goalCount?'<div class="grid2 v29-progress-grid">'+(debt>0?'<button class="card tap-card" onclick="go(\'debts\')"><span class="mut">Debt remaining</span><b class="up">'+eur(debt)+'</b><span class="tap-more">Debt centre ›</span></button>':'')+(goalCount?'<button class="card tap-card" onclick="go(\'goals\')"><span class="mut">Savings goals</span><b>'+goalCount+'</b><span class="tap-more">Track progress ›</span></button>':'')+'</div>':'')+
+    (watch.length?'<div class="card"><div class="row sp"><h2>Watchlists</h2><button class="detail-link" onclick="go(\'watchlists\')">All ›</button></div>'+watch.map(({w,s})=>'<button class="v29-watch-mini" onclick="go(\'watchlists\')"><div><b>'+esc(w.name)+'</b><span>'+esc(w.mode==='merchant'?w.value:w.value)+'</span></div><div><b>'+eur(s.spent)+'</b><small>Projected '+eur(s.projected)+'</small></div></button>').join('')+'</div>':'')+
+    (upcoming.length?'<div class="card"><div class="row sp"><h2>Upcoming</h2><button class="detail-link" onclick="go(\'recurring\')">Manage ›</button></div>'+upcoming.slice(0,4).map(r=>'<button class="v29-upcoming" onclick="go(\'recurring\')"><span class="v29-date-chip">'+new Date(r._next+'T12:00:00').getDate()+'</span><div class="grow"><b>'+esc(r.name)+'</b><span class="mut">'+fd(r._next)+' · '+esc(r.frequency||'monthly')+'</span></div><b class="'+(r.type==='income'?'income-amt':'')+'">'+(r.type==='income'?'+':'-')+eur(r.amount)+'</b></button>').join('')+'</div>':'')+
+    '<div class="v29-month-strip">'+v29StackedMonthChart(v29MonthKeys(6))+'</div>';
+};
+function v29PastMonthHome(k,l,inc,out,net){
+  return '<div class="month"><button onclick="S.mo--;render()">‹</button><h1>'+esc(monthName(k))+'</h1><button '+(S.mo>=0?'disabled':'')+' onclick="S.mo++;render()">›</button></div>'+
+    '<div class="v29-hero3d compact"><span>Monthly result</span><div class="v29-total '+(net>=0?'good':'bad')+'">'+(net>=0?'+':'')+eur(net)+'</div><div class="v29-hero-bottom"><button onclick="drillMonth(\'income\',\''+k+'\',\'Income\')"><span>Income</span><b>'+eur(inc)+'</b></button><button onclick="drillMonth(\'expense\',\''+k+'\',\'Expenses\')"><span>Expenses</span><b>'+eur(out)+'</b></button><button onclick="monthOverview(\''+k+'\')"><span>Activity</span><b>'+l.length+'</b></button></div></div>'+
+    '<div class="card"><h2>Daily spending</h2>'+v29Heatmap(k)+'</div><div class="card"><h2>Cash flow</h2>'+v29Sankey(k)+'</div>';
+}
+function v29DrillRangeMonth(i){
+  const keys=v29MonthKeys(v29RangeMonths()), k=keys[Number(i)]; if(k) drillMonth('expense',k,'Spending · '+monthName(k));
+}
+function v29PaceDetail(){
+  const p=v29Pace(), proj=v29Projection(), day=+TODAY.slice(8), k=TODAY.slice(0,7);
+  const rows=Array.from({length:day},(_,i)=>{
+    const d=k+'-'+String(i+1).padStart(2,'0'), actual=expenseSum(TX.filter(t=>t.date===d));
+    const hist=v29HistoricalSameDay(i+1,3)-v29HistoricalSameDay(i,3);
+    return '<div class="row sp detail-row"><span>'+fd(d)+'</span><span>Actual '+eur(actual)+' · Typical '+eur(Math.max(0,hist))+'</span></div>';
+  }).join('');
+  sheet('<h2>Spending pace</h2><div class="card"><div class="row sp"><span>Status</span><b style="color:'+p.color+'">'+p.status+'</b></div><div class="row sp detail-row"><span>Spent</span><b>'+eur(p.spent)+'</b></div><div class="row sp detail-row"><span>Expected by today</span><b>'+eur(p.target)+'</b></div><div class="row sp detail-row"><span>Projected month end</span><b>'+eur(proj.projected)+'</b></div></div><div class="card"><h2>Day-by-day</h2>'+rows+'</div>',true);
+}

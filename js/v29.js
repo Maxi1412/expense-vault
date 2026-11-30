@@ -425,12 +425,18 @@ function v29PaceDetail(){
 
 
 /* ---------- Net Worth ---------- */
+function v29DebtBalanceAt(d,date){
+  const futureReductions=expenses(TX).filter(t=>t.debtId===d.id&&t.date>date).reduce((n,t)=>n+v29Num(t.originalAmount||0),0);
+  return Math.min(v29Num(d.originalBalance)||Infinity,v29Num(d.currentBalance)+futureReductions);
+}
+function v29DebtEURAt(d,date){return v29DebtBalanceAt(d,date)*((!d.currency||d.currency==='EUR')?1:(v29Num(d.rateToEUR)||0));}
 function v29NetWorthHistory(months=8){
   return v29MonthKeys(months).map(k=>{
     const end=k+'-'+String(daysInMonthKey(k)).padStart(2,'0');
     const hist=TX.filter(t=>t.date<=end);
     const assets=v29FundKeys.reduce((n,f)=>n+fundBalance(f,hist),0)+savingsBalance(hist);
-    return {key:k,value:assets-v29DebtTotal()};
+    const debt=V29.debts.reduce((n,d)=>n+v29DebtEURAt(d,end),0);
+    return {key:k,value:assets-debt};
   });
 }
 function networthV29(){
@@ -480,11 +486,12 @@ function debtsV29(){
 function v29DebtForm(i){
   const d=V29.debts[i]||{id:uid('debt'),name:'',currency:'EUR',originalBalance:'',currentBalance:'',rateToEUR:1,interestRate:0,monthlyPayment:'',dueDay:'',notes:''};
   sheet('<h2>'+(i<0?'Add debt':'Edit debt')+'</h2><label for="vdn">Name</label><input id="vdn" value="'+esc(d.name||'')+'" placeholder="e.g. Thailand debt">'+
-    '<div class="grid2"><div><label for="vdc">Currency</label><select id="vdc">'+['EUR','THB','GBP','USD','AUD'].map(x=>'<option '+(d.currency===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div><div><label for="vdr">Rate to EUR</label><input id="vdr" type="number" step="0.000001" value="'+esc(d.rateToEUR??1)+'"></div></div>'+
+    '<div class="grid2"><div><label for="vdc">Currency</label><select id="vdc" onchange="v29DebtCurrencyChanged()">'+['EUR','THB','GBP','USD','AUD'].map(x=>'<option '+(d.currency===x?'selected':'')+'>'+x+'</option>').join('')+'</select></div><div><label for="vdr">Rate to EUR</label><input id="vdr" type="number" step="0.000001" value="'+esc(d.rateToEUR??1)+'"></div></div>'+
     '<div class="grid2"><div><label for="vdo">Original balance</label><input id="vdo" type="number" step="0.01" value="'+esc(d.originalBalance??'')+'"></div><div><label for="vdcur">Current balance</label><input id="vdcur" type="number" step="0.01" value="'+esc(d.currentBalance??'')+'"></div></div>'+
     '<div class="grid2"><div><label for="vdi">Interest % p.a.</label><input id="vdi" type="number" step="0.01" value="'+esc(d.interestRate??0)+'"></div><div><label for="vdm">Planned monthly payment</label><input id="vdm" type="number" step="0.01" value="'+esc(d.monthlyPayment??'')+'"></div></div>'+
     '<label for="vddue">Due day (optional)</label><input id="vddue" type="number" min="1" max="31" value="'+esc(d.dueDay??'')+'"><label for="vdnotes">Notes</label><textarea id="vdnotes">'+esc(d.notes||'')+'</textarea><p id="vderr" class="up"></p><div class="btns">'+(i>=0?'<button class="btn del" onclick="v29DeleteDebt('+i+')">Delete</button>':'')+'<button class="btn" onclick="v29SaveDebt('+i+')">Save</button></div>');
 }
+function v29DebtCurrencyChanged(){const cur=$('#vdc')?.value,rate=$('#vdr');if(!rate)return;if(cur==='EUR')rate.value='1';else if(rate.value==='1')rate.value='';}
 async function v29SaveDebt(i){
   const name=$('#vdn').value.trim(), orig=parseFloat($('#vdo').value), cur=parseFloat($('#vdcur').value), currency=$('#vdc').value, rawRate=parseFloat($('#vdr').value);
   if(!name||!Number.isFinite(orig)||!Number.isFinite(cur)){ $('#vderr').textContent='Enter a name, original balance and current balance.'; return; }
